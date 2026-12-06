@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.quran_kareem.app",
+        "sha256_cert_fingerprints": ["F5:B6:7B:0A:CD:36:4A:E5:50:EF:FF:22:64:F3:C2:A5:47:11:F0:DD:0C:BB:CC:23:4F:19:AC:3D:4A:24:7C:50"]
+      }
+    }]
