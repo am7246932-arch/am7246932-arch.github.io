@@ -54,17 +54,35 @@ jobs:
           APK_KEY: ${{ secrets.APK_KEY }}
         run: |
           set -e
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          ALIAS=$(echo "$APK_KEY" | cut -d'|' -f1)
-          PASS=$(echo "$APK_KEY" | cut -d'|' -f2)
-          echo "$APK_KEY" | cut -d'|' -f3 | base64 -d > key.p12
+          python3 - <<'PY'
+          import os, re, base64, sys
+          raw = re.sub(r'\s+', '', os.environ['APK_KEY'])
+          parts = raw.split('|')
+          print('secret length:', len(raw), 'parts:', len(parts))
+          if len(parts) != 3:
+              print('ERROR: APK_KEY must have 3 parts separated by |')
+              sys.exit(1)
+          alias, password, b64 = parts
+          data = base64.b64decode(b64 + '=' * (-len(b64) % 4))
+          print('keystore bytes:', len(data))
+          if len(data) < 1500:
+              print('ERROR: APK_KEY looks truncated, paste it again completely')
+              sys.exit(1)
+          open('key.p12', 'wb').write(data)
+          open('key.alias', 'w').write(alias)
+          open('key.pass', 'w').write(password)
+          PY
+          BT=$(python3 -c "import os,glob;print(sorted(glob.glob(os.environ['ANDROID_HOME']+'/build-tools/*'), key=lambda p:[int(x) if x.isdigit() else 0 for x in os.path.basename(p).replace('-','.').split('.')])[-1])")
+          echo "build-tools: $BT"
+          ALIAS=$(cat key.alias)
+          PASS=$(cat key.pass)
           UNSIGNED=proj/app/build/outputs/apk/release/app-release-unsigned.apk
           "$BT/zipalign" -p -f 4 "$UNSIGNED" aligned.apk
           "$BT/apksigner" sign --ks key.p12 --ks-type PKCS12 --ks-key-alias "$ALIAS" \
             --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
             --out quran-kareem.apk aligned.apk
           "$BT/apksigner" verify --print-certs quran-kareem.apk
-          rm -f key.p12
+          rm -f key.p12 key.alias key.pass
           ls -la quran-kareem.apk
 
       - uses: actions/upload-artifact@v4
