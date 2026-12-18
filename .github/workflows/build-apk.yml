@@ -40,6 +40,7 @@ jobs:
           unzip -q android-app.zip -d proj
           mkdir -p proj/app/src/main/assets
           cp index.html proj/app/src/main/assets/index.html
+          cp -r data proj/app/src/main/assets/data
           python3 -m pip install pillow
           python3 proj/tools/make_icons.py icons proj/app/src/main/res
 
