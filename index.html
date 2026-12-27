@@ -717,7 +717,7 @@ function citySelect(){
 function locSheet(){
   sheet('<h3>الموقع</h3><button class="btn pri" data-act="gps">استخدام موقعي الحالي</button><div class="fld">أو اختر مدينة</div>' + citySelect());
 }
-function setLoc(l){ LS.set('loc', l); pOff = 0; closeSheet(); route(); }
+function setLoc(l){ LS.set('loc', l); pOff = 0; closeSheet(); route(); pushNativeSchedule(); }
 function nearestCity(lat, lng){
   let best = null;
   CITIES.forEach(c => { const d = distKm(lat, lng, c.la, c.lo); if (!best || d < best.d) best = { c, d }; });
@@ -749,6 +749,7 @@ function prayerSheet(){
 function renderPrayer(){
   const loc = LS.get('loc', null);
   if (!loc) { render(locPromptHtml('المواقيت'), 'p'); return; }
+  pushNativeSchedule();
   const cfg = pcfg(), meth = METHODS[cfg.method] || METHODS.egypt;
   const day = addDays(todayIn(loc.tz), pOff);
   const calc = o => {
@@ -788,6 +789,34 @@ function renderPrayer(){
     }, 1000);
     cleanup = () => clearInterval(iv);
   }
+}
+
+/* ================= إشعار الصلاة في تطبيق الأندرويد ================= */
+function pushNativeSchedule(){
+  try {
+    if (!window.AndroidPrayer || !window.AndroidPrayer.setSchedule) return;
+    const loc = LS.get('loc', null);
+    if (!loc) return;
+    const cfg = pcfg(), meth = METHODS[cfg.method] || METHODS.egypt;
+    const names = { fajr: 'الفجر', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+    const keys = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+    const start = todayIn(loc.tz);
+    const out = [];
+    for (let i = 0; i < 60; i++) {
+      const day = addDays(start, i);
+      const tz = tzOff(loc.tz, Date.UTC(day.y, day.m - 1, day.d, 12));
+      const T = calcDay(day, loc, tz, meth, cfg.asr, dateLabels(day).hm === 9);
+      if (!T) continue;
+      const base = Date.UTC(day.y, day.m - 1, day.d);
+      for (const k of keys) {
+        const h = T[k];
+        if (isNaN(h)) continue;
+        out.push({ n: names[k], ts: Math.round(base + (h - tz) * 3600e3) });
+      }
+    }
+    out.sort((a, b) => a.ts - b.ts);
+    window.AndroidPrayer.setSchedule(JSON.stringify(out));
+  } catch (e) {}
 }
 
 /* ================= القبلة والبوصلة ================= */
@@ -1041,6 +1070,7 @@ new MutationObserver(() => {
 /* ================= التشغيل ================= */
 applyTheme();
 route();
+pushNativeSchedule();
 })();
 </script>
 <script>
