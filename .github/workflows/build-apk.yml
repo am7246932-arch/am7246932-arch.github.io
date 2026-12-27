@@ -1,0 +1,117 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing key
+        env:
+          APK_KEY: ${{ secrets.APK_KEY }}
+        run: |
+          if [ -z "$APK_KEY" ]; then
+            echo "::error::Secret APK_KEY is missing. Add it in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare project
+        run: |
+          set -e
+          rm -rf proj
+          mkdir -p proj
+          unzip -q android-app.zip -d proj
+          if [ ! -f proj/build.gradle ]; then
+            inner=$(find proj -maxdepth 3 -name build.gradle -not -path '*/app/*' | head -n 1)
+            if [ -z "$inner" ]; then
+              echo "::error::android-app.zip has no build.gradle at its root"
+              exit 1
+            fi
+            src=$(dirname "$inner")
+            echo "android-app.zip has an extra folder ($src), moving its contents up"
+            shopt -s dotglob nullglob
+            mv "$src"/* proj/
+            shopt -u dotglob nullglob
+            rm -rf "$src"
+          fi
+          test -f proj/tools/make_icons.py || { echo "::error::tools/make_icons.py missing from android-app.zip"; exit 1; }
+          mkdir -p proj/app/src/main/assets
+          cp index.html proj/app/src/main/assets/index.html
+          cp -r data proj/app/src/main/assets/data
+          python3 -m pip install pillow
+          python3 proj/tools/make_icons.py icons proj/app/src/main/res
+
+      - name: Build release APK
+        working-directory: proj
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Align and sign
+        env:
+          APK_KEY: ${{ secrets.APK_KEY }}
+        run: |
+          set -e
+          python3 - <<'PY'
+          import os, re, base64, sys
+          raw = re.sub(r'\s+', '', os.environ['APK_KEY'])
+          parts = raw.split('|')
+          print('secret length:', len(raw), 'parts:', len(parts))
+          if len(parts) != 3:
+              print('ERROR: APK_KEY must have 3 parts separated by |')
+              sys.exit(1)
+          alias, password, b64 = parts
+          data = base64.b64decode(b64 + '=' * (-len(b64) % 4))
+          print('keystore bytes:', len(data))
+          if len(data) < 1500:
+              print('ERROR: APK_KEY looks truncated, paste it again completely')
+              sys.exit(1)
+          open('key.p12', 'wb').write(data)
+          open('key.alias', 'w').write(alias)
+          open('key.pass', 'w').write(password)
+          PY
+          BT=$(python3 -c "import os,glob;print(sorted(glob.glob(os.environ['ANDROID_HOME']+'/build-tools/*'), key=lambda p:[int(x) if x.isdigit() else 0 for x in os.path.basename(p).replace('-','.').split('.')])[-1])")
+          echo "build-tools: $BT"
+          ALIAS=$(cat key.alias)
+          PASS=$(cat key.pass)
+          UNSIGNED=proj/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/zipalign" -p -f 4 "$UNSIGNED" aligned.apk
+          "$BT/apksigner" sign --ks key.p12 --ks-type PKCS12 --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+            --out quran-kareem.apk aligned.apk
+          "$BT/apksigner" verify --print-certs quran-kareem.apk
+          rm -f key.p12 key.alias key.pass
+          ls -la quran-kareem.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quran-kareem-apk
+          path: quran-kareem.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" quran-kareem.apk \
+            --title "قرآن كريم - إصدار ${{ github.run_number }}" \
+            --notes "نسخة تعمل بالكامل بدون إنترنت من أول تشغيل." \
+            --latest
